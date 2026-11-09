@@ -2577,7 +2577,7 @@ function getNextAllowedTestIndex() {
   // रात 12 बजे के बाद अगला टेस्ट खोलें
   return nextIndex;
 }
-
+function studentTests() {
   document.getElementById(
     "studentContent"
   ).innerHTML =
