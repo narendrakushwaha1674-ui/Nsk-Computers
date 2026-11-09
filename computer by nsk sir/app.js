@@ -2405,92 +2405,178 @@ async function saveSubmissionToServer(submission) {
   }
 }
 
+// ===============================
+// DAILY TEST UNLOCK SYSTEM
+// सभी विद्यार्थियों के लिए एक समान
+// ===============================
+
+// Submission की तारीख सही तरीके से पढ़ना
+function getSubmissionDate(submission) {
+
+  // पहले ISO तारीख को प्राथमिकता दें
+  const isoDate = String(
+    submission.submitDate || ""
+  ).trim();
+
+  let match = isoDate.match(
+    /^(\d{4})-(\d{2})-(\d{2})$/
+  );
+
+  if (match) {
+    return new Date(
+      Number(match[1]),
+      Number(match[2]) - 1,
+      Number(match[3])
+    );
+  }
+
+  // पुरानी DD/MM/YYYY तारीख को पढ़ना
+  const rawDate = String(
+    submission.submittedAt || ""
+  ).trim();
+
+  match = rawDate.match(
+    /^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})(?:,\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(am|pm)?)?$/i
+  );
+
+  if (match) {
+
+    let hour = Number(match[4] || 0);
+    const minute = Number(match[5] || 0);
+    const second = Number(match[6] || 0);
+    const period = String(match[7] || "").toLowerCase();
+
+    if (period === "pm" && hour < 12) {
+      hour += 12;
+    }
+
+    if (period === "am" && hour === 12) {
+      hour = 0;
+    }
+
+    const date = new Date(
+      Number(match[3]),
+      Number(match[2]) - 1,
+      Number(match[1]),
+      hour,
+      minute,
+      second
+    );
+
+    if (
+      date.getFullYear() === Number(match[3]) &&
+      date.getMonth() === Number(match[2]) - 1 &&
+      date.getDate() === Number(match[1])
+    ) {
+      return date;
+    }
+  }
+
+  // अंतिम विकल्प
+  const fallback = new Date(rawDate);
+
+  if (!isNaN(fallback.getTime())) {
+    return fallback;
+  }
+
+  return null;
+}
+
+
+// अगला टेस्ट कब खुलेगा
 function getNextAllowedTestIndex() {
+
   const submissions = getStudentSubmissions();
 
   if (!submissions.length) {
     return 0;
   }
 
-  // Sirf un submissions ko lein jinka test abhi maujood hai
-  const validSubmissions = submissions.filter(function (s) {
-    return state.tests.some(function (t) {
-      return String(t.id) === String(s.testId);
+  // केवल मौजूद टेस्ट की submissions लें
+  const validSubmissions = submissions
+    .map(function (submission) {
+
+      const index = state.tests.findIndex(
+        function (test) {
+          return String(test.id) ===
+            String(submission.testId);
+        }
+      );
+
+      return {
+        submission: submission,
+        index: index
+      };
+
+    })
+    .filter(function (item) {
+      return item.index !== -1;
     });
-  });
 
   if (!validSubmissions.length) {
+    return 0;
+  }
+
+  // विद्यार्थी ने सबसे आगे कौन सा टेस्ट दिया है
+  const lastIndex = Math.max.apply(
+    null,
+    validSubmissions.map(function (item) {
+      return item.index;
+    })
+  );
+
+  // उसी आखिरी टेस्ट की सबसे नई submission खोजें
+  const lastTestSubmissions = validSubmissions
+    .filter(function (item) {
+      return item.index === lastIndex;
+    })
+    .map(function (item) {
+      return {
+        submission: item.submission,
+        date: getSubmissionDate(item.submission)
+      };
+    })
+    .filter(function (item) {
+      return item.date !== null;
+    })
+    .sort(function (a, b) {
+      return b.date.getTime() - a.date.getTime();
+    });
+
+  if (!lastTestSubmissions.length) {
     console.error(
-      "Submission ka testId kisi maujooda test se match nahi hua."
+      "Test submission date invalid."
     );
     return -1;
   }
-  // Sirf Bebi1819 ke liye sabse aage wale submitted test ko dekhein
-  const currentStudent = studentById(session.studentId);
 
-  let lastSubmission = validSubmissions[0];
-
-  if (
-    currentStudent &&
-    String(currentStudent.userId || "").trim().toLowerCase() === "bebi1819"
-  ) {
-    validSubmissions.sort(function (a, b) {
-      const indexA = state.tests.findIndex(function (t) {
-        return String(t.id) === String(a.testId);
-      });
-
-      const indexB = state.tests.findIndex(function (t) {
-        return String(t.id) === String(b.testId);
-      });
-
-      return indexB - indexA;
-    });
-
-    lastSubmission = validSubmissions[0];
-  }
- 
-  const lastIndex = state.tests.findIndex(function (t) {
-    return String(t.id) === String(lastSubmission.testId);
-  });
-
-  if (lastIndex === -1) {
-    return -1;
-  }
-
+  // अगला टेस्ट इंडेक्स
   const nextIndex = lastIndex + 1;
 
+  // सभी टेस्ट पूरे हो चुके हैं
   if (nextIndex >= state.tests.length) {
     return -1;
   }
 
-  // Submission ki date/time verify karein
-  const submittedTime = new Date(
-    lastSubmission.submittedAt
+  // पिछला टेस्ट जमा करने की तारीख
+  const submittedDate =
+    lastTestSubmissions[0].date;
+
+  // अगले दिन रात 12 बजे
+  const nextMidnight = new Date(
+    submittedDate
   );
 
-  if (isNaN(submittedTime.getTime())) {
-    console.error(
-      "Invalid submittedAt:",
-      lastSubmission.submittedAt,
-      lastSubmission
-    );
-    return -1;
-  }
-
-  // Agli local midnight par unlock
-  const nextMidnight = new Date(submittedTime);
   nextMidnight.setHours(24, 0, 0, 0);
 
+  // रात 12 बजे से पहले लॉक
   if (Date.now() < nextMidnight.getTime()) {
     return -1;
   }
 
+  // रात 12 बजे के बाद अगला टेस्ट खोलें
   return nextIndex;
 }
-
-function studentTests() {
-  const nextAllowedIndex =
-    getNextAllowedTestIndex();
 
   document.getElementById(
     "studentContent"
