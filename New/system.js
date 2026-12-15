@@ -1,5 +1,5 @@
-var baseUrl = 'https://cpjedu.in/api/';
-var imgUrl = 'https://cpjedu.in/uploads/';
+var baseUrl = 'https://msccedu.in/api/';
+var imgUrl = 'https://msccedu.in/uploads/';
 
 function setDistrict(ele) {
     var dataId = $(ele).val();
